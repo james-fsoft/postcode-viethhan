@@ -101,6 +101,14 @@
     .addr { color:var(--gray-700); }
 
     .error-banner { display:none; padding:10px 14px; background:var(--red-light); border:1px solid #fecaca; border-radius:6px; font-size:0.84rem; color:var(--red); margin-top:12px; }
+    .review-fields,.review-actions { display:flex; flex-wrap:wrap; align-items:end; gap:14px; margin-top:16px; }
+    .review-fields label,.review-terms { display:grid; gap:6px; font-size:.85rem; font-weight:600; }
+    .review-terms { margin-top:14px; }
+    #reviewFile,#reviewAddress,#reviewKeywords { border:1px solid var(--gray-300); border-radius:8px; padding:9px; background:white; color:inherit; font:inherit; }
+    #reviewFile { display:block; max-width:100%; }
+    #reviewAddress { width:75px; }
+    #reviewKeywords { width:100%; resize:vertical; }
+    #reviewStatus { align-self:center; font-size:.85rem; }
   </style>
 </head>
 <body>
@@ -130,8 +138,31 @@
   <!-- Nav giữa 2 công cụ -->
   <div class="nav-tabs">
     <a class="nav-tab" href="/" data-i18n="navLookup">Tra mã bưu điện</a>
-    <a class="nav-tab active" href="/shipping" data-i18n="navShipping">Xử lý file vận đơn</a>
+    <a class="nav-tab active" id="shippingTab" aria-current="page" href="/shipping" data-i18n="navShipping">Xử lý file vận đơn</a>
+    <a class="nav-tab" id="reviewTab" href="#fileReview" data-i18n="navReview">Kiểm tra file Excel</a>
   </div>
+
+  <section class="card" id="fileReview" hidden aria-labelledby="reviewTitle">
+    <h2 id="reviewTitle" data-i18n="reviewTitle">Kiểm tra file Excel vận đơn</h2>
+    <p class="desc" data-i18n="reviewDesc">Tô vàng các ô địa chỉ trùng và tô hồng các ô chứa từ khóa. Kết quả được xuất thành file Excel mới.</p>
+    <div class="review-fields">
+      <label><span data-i18n="reviewFile">File Excel (.xlsx)</span>
+        <input type="file" id="reviewFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+      </label>
+      <label><span data-i18n="reviewAddress">Cột địa chỉ</span>
+        <input type="text" id="reviewAddress" value="O" maxlength="3" spellcheck="false" />
+      </label>
+    </div>
+    <label class="review-terms"><span data-i18n="reviewKeywords">Từ khóa, mỗi mục cách nhau bằng dấu phẩy</span>
+      <textarea id="reviewKeywords" rows="3">MILK, BABY, CHILDREN, LED, LAMP, DRIED FRUIT, PICKLE, JAM, FACE MASK, CLOTH MASK, SAUSAGE, MASSAGE, TEA, MANGO, DURIAN, MACADAMIA, WOOD, GUAVA, STAR APPLE, LONGAN, AMBARELLA, BUTTER, MANGOSTEEN CANDY, PASSION FRUIT CANDY, DRIED MANGO</textarea>
+    </label>
+    <div class="review-actions">
+      <button type="button" class="btn btn-primary" id="reviewRun" disabled data-i18n="reviewRun">Kiểm tra &amp; tải Excel</button>
+      <p id="reviewStatus" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <div id="shippingLookup">
 
   <!-- Hướng dẫn + upload -->
   <div class="card" id="uploadCard">
@@ -199,12 +230,15 @@
     </div>
   </div>
 
+  </div>
 </div>
 
 <script>
 // ── i18n ──────────────────────────────────────────────────────────────────────
 const LANGS = {
   vi: {
+    navReview:"Kiểm tra file Excel", reviewTitle:"Kiểm tra file Excel vận đơn", reviewDesc:"Tô vàng các ô địa chỉ trùng và tô hồng các ô chứa từ khóa. Dòng đầu mỗi sheet là tiêu đề.", reviewFile:"File Excel (.xlsx)", reviewAddress:"Cột địa chỉ", reviewKeywords:"Từ khóa, mỗi mục cách nhau bằng dấu phẩy", reviewRun:"Kiểm tra & tải Excel", reviewBadColumn:"Nhập tên cột Excel hợp lệ, ví dụ O.", reviewWorking:"Đang kiểm tra file…", reviewError:"Không đọc hoặc xuất được file. Hãy thử lại với file .xlsx hợp lệ.",
+    reviewDone:(r,g,k)=>`${r} kiện trùng địa chỉ (${g} nhóm) · ${k} ô chứa từ khóa`,
     brandSub:'Xử lý file vận đơn', langVI:'Tiếng Việt', langEN:'Tiếng Anh', langKO:'Tiếng Hàn',
     btnLogout:'Đăng xuất', navLookup:'Tra mã bưu điện', navShipping:'Xử lý file vận đơn',
     title:'Điền mã bưu điện vào file vận đơn',
@@ -225,6 +259,8 @@ const LANGS = {
     errNetwork:'Lỗi kết nối, vui lòng thử lại.',
   },
   en: {
+    navReview:"Check Excel file", reviewTitle:"Check a shipping workbook", reviewDesc:"Duplicate address cells are yellow and keyword cells are pink. The first row of each sheet is treated as the header.", reviewFile:"Excel file (.xlsx)", reviewAddress:"Address column", reviewKeywords:"Comma-separated keywords", reviewRun:"Check & download Excel", reviewBadColumn:"Enter a valid Excel column, such as O.", reviewWorking:"Checking workbook…", reviewError:"Unable to read or export the workbook. Try a valid .xlsx file.",
+    reviewDone:(r,g,k)=>`${r} shipments with duplicate addresses (${g} groups) · ${k} keyword cells`,
     brandSub:'Shipping File Processing', langVI:'Vietnamese', langEN:'English', langKO:'Korean',
     btnLogout:'Sign out', navLookup:'Postal Code Lookup', navShipping:'Shipping File',
     title:'Fill postal codes into shipping file',
@@ -245,6 +281,8 @@ const LANGS = {
     errNetwork:'Connection error, please try again.',
   },
   ko: {
+    navReview:"엑셀 파일 검사", reviewTitle:"운송장 엑셀 검사", reviewDesc:"중복 주소 셀은 노란색, 키워드 셀은 분홍색으로 표시합니다. 각 시트의 첫 행은 헤더입니다.", reviewFile:"엑셀 파일 (.xlsx)", reviewAddress:"주소 열", reviewKeywords:"쉼표로 구분한 키워드", reviewRun:"검사 및 엑셀 다운로드", reviewBadColumn:"O와 같은 올바른 엑셀 열을 입력하세요.", reviewWorking:"파일 검사 중…", reviewError:"파일을 읽거나 내보낼 수 없습니다. 올바른 .xlsx 파일을 선택하세요.",
+    reviewDone:(r,g,k)=>`중복 주소 화물 ${r}건 (${g}개 그룹) · 키워드 셀 ${k}개`,
     brandSub:'배송 파일 처리', langVI:'베트남어', langEN:'영어', langKO:'한국어',
     btnLogout:'로그아웃', navLookup:'우편번호 조회', navShipping:'배송 파일 처리',
     title:'배송 파일에 우편번호 채우기',
@@ -629,9 +667,132 @@ function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').rep
 function colLetter(i){ let s=''; i++; while(i>0){s=String.fromCharCode(64+(i%26||26))+s; i=Math.floor((i-1)/26);} return s; }
 function fmtBytes(b){ return b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB'; }
 
+const reviewPanel = document.getElementById('fileReview');
+const reviewTab = document.getElementById('reviewTab');
+const shippingTab = document.getElementById('shippingTab');
+const reviewFile = document.getElementById('reviewFile');
+const reviewAddress = document.getElementById('reviewAddress');
+const reviewKeywords = document.getElementById('reviewKeywords');
+const reviewRun = document.getElementById('reviewRun');
+const reviewStatus = document.getElementById('reviewStatus');
+
+function showReviewTab(event) {
+  event.preventDefault();
+  const reviewing = event.currentTarget === reviewTab;
+  reviewPanel.hidden = !reviewing;
+  document.getElementById('shippingLookup').hidden = reviewing;
+  reviewTab.classList.toggle('active', reviewing);
+  shippingTab.classList.toggle('active', !reviewing);
+  (reviewing ? reviewTab : shippingTab).setAttribute('aria-current', 'page');
+  (reviewing ? shippingTab : reviewTab).removeAttribute('aria-current');
+}
+
+function normalizeReviewText(value) {
+  return value.normalize('NFKC').toUpperCase().trim().replace(/\s+/gu, ' ');
+}
+
+function markShippingWorkbook(workbook, addressColumn, keywords) {
+  const terms = keywords.split(/[,\n]+/u).map(normalizeReviewText).filter(Boolean);
+  const pattern = terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\// ── Init ─')).join('|');
+  const keywordMatch = pattern ? new RegExp('(?:^|[^\\p{L}\\p{N}])(?:' + pattern + ')(?=$|[^\\p{L}\\p{N}])', 'u') : null;
+  const addressMatches = new Map();
+  const keywordMatches = new Set();
+
+  workbook.eachSheet(sheet => {
+    sheet.eachRow((row, number) => {
+      if (number === 1) return;
+      const address = row.getCell(addressColumn);
+      const normalizedAddress = normalizeReviewText(address.text).replace(/\s/g, '');
+      if (normalizedAddress) {
+        if (!addressMatches.has(normalizedAddress)) addressMatches.set(normalizedAddress, []);
+        addressMatches.get(normalizedAddress).push(address);
+      }
+      if (keywordMatch) {
+        row.eachCell(cell => {
+          if (keywordMatch.test(normalizeReviewText(cell.text))) keywordMatches.add(cell);
+        });
+      }
+    });
+  });
+
+  let duplicateRows = 0;
+  let duplicateGroups = 0;
+  const keywordFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFC9DA' } };
+  const duplicateFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFE082' } };
+  for (const cell of keywordMatches) cell.fill = keywordFill;
+  for (const cells of addressMatches.values()) {
+    if (cells.length < 2) continue;
+    duplicateGroups++;
+    duplicateRows += cells.length;
+    for (const cell of cells) cell.fill = duplicateFill;
+  }
+  return [duplicateRows, duplicateGroups, keywordMatches.size];
+}
+
+let excelReviewLibrary;
+function loadExcelReviewLibrary() {
+  if (!excelReviewLibrary) {
+    excelReviewLibrary = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+      script.onload = () => window.ExcelJS ? resolve(window.ExcelJS) : reject(new Error('ExcelJS'));
+      script.onerror = reject;
+      document.head.append(script);
+    }).catch(error => {
+      excelReviewLibrary = undefined;
+      throw error;
+    });
+  }
+  return excelReviewLibrary;
+}
+
+reviewTab.addEventListener('click', showReviewTab);
+shippingTab.addEventListener('click', showReviewTab);
+reviewFile.addEventListener('change', () => {
+  reviewRun.disabled = !reviewFile.files.length;
+  reviewStatus.textContent = '';
+});
+reviewRun.addEventListener('click', async () => {
+  const file = reviewFile.files[0];
+  if (!file) return;
+  const column = reviewAddress.value.trim().toUpperCase();
+  const columnNumber = [...column].reduce((index, letter) => index * 26 + letter.charCodeAt(0) - 64, 0);
+  if (!/^[A-Z]{1,3}$/.test(column) || columnNumber > 16384) {
+    reviewStatus.textContent = t('reviewBadColumn');
+    reviewAddress.focus();
+    return;
+  }
+
+  reviewFile.disabled = reviewAddress.disabled = reviewKeywords.disabled = reviewRun.disabled = true;
+  reviewStatus.textContent = t('reviewWorking');
+  try {
+    const Excel = await loadExcelReviewLibrary();
+    const book = new Excel.Workbook();
+    await book.xlsx.load(await file.arrayBuffer());
+    const counts = markShippingWorkbook(book, columnNumber, reviewKeywords.value);
+    const buffer = await book.xlsx.writeBuffer();
+    const url = URL.createObjectURL(new Blob([buffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = file.name.replace(/\.xlsx$/i, '') + '_checked.xlsx';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    reviewStatus.textContent = t('reviewDone', ...counts);
+  } catch {
+    reviewStatus.textContent = t('reviewError');
+  } finally {
+    reviewFile.disabled = reviewAddress.disabled = reviewKeywords.disabled = reviewRun.disabled = false;
+  }
+});
+
 // ── Init ──────────────────────────────────────────────────────────────────────
 (async function(){
   setLang(lang);
+  if (location.hash === "#fileReview") reviewTab.click();
   try {
     const cfg = await fetch('/api/config').then(r=>r.json());
     JUSO_KEY = cfg.jusoKey;

@@ -38,6 +38,11 @@ const SHIPPING_USERS = new Set(
   (process.env.SHIPPING_USERS || 'user1').split(',').map(s => s.trim()).filter(Boolean)
 );
 function isOps(user) { return isVC24(user) || (!!user && SHIPPING_USERS.has(user)); }
+// Tài khoản vận đơn vcNN (vd vc11, vc12) đã được đăng ký chỉ được mở /shipping.
+// Không đưa nhóm này vào isOps/isVC24 để tránh mở hub, dữ liệu công nợ hoặc kế toán.
+function isShipping(user) {
+  return isOps(user) || (typeof user === 'string' && /^vc\d{2}$/.test(user) && Object.prototype.hasOwnProperty.call(USERS, user));
+}
 
 const JWT_SECRET = process.env.SESSION_SECRET || 'vh-logistics-change-this-secret';
 const COOKIE = 'vh_token';
@@ -538,9 +543,10 @@ app.get('/api/config', async (req, res) => {
     canUpload: true, isGuest: false, used,
     redis: useRedis,
     contact,
-    hub: USER_HUBS[username] || (isOps(username) ? { url: '/vc24global-main', label: '🏢 VC24 Global' } : null),
+    hub: USER_HUBS[username] || (isOps(username) ? { url: '/vc24global-main', label: '🏢 VC24 Global' } : isShipping(username) ? { url: '/shipping', label: '🚚 Shipping' } : null),
     vc24: isVC24(username),
     ops: isOps(username),
+    shipping: isShipping(username),
   });
 });
 
@@ -1181,9 +1187,9 @@ app.get('/demo', (req, res) => {
   sendTpl(res, 'demo.html');
 });
 
-// ── Trang xử lý file vận đơn — chỉ gói Pro / Enterprise ──────────────────────
+// ── Trang xử lý file vận đơn — nhóm VC24, SHIPPING_USERS và tài khoản vcNN ───
 app.get('/shipping', requireAuth, (req, res) => {
-  if (!isOps(userFromReq(req))) return res.redirect('/');   // nhóm VC24 + SHIPPING_USERS
+  if (!isShipping(userFromReq(req))) return res.redirect('/');
   sendPage(res, 'views', 'shipping.html');
 });
 

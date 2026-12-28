@@ -30,18 +30,22 @@ const extraUserSrc = Object.keys(process.env).filter(k => /^USERS_EXTRA/i.test(k
 const VC24_USERS = new Set(
   (process.env.VC24_USERS || 'vhpro,vc24a,vc24b,vc24c').split(',').map(s => s.trim()).filter(Boolean)
 );
-function isVC24(user) { return !!user && VC24_USERS.has(user); }
+// Khôi phục cấu hình khóa tài khoản đã được dùng trước bản triển khai 27/12.
+const DISABLED_USERS = new Set((process.env.DISABLED_USERS ?? 'user1').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+function isDisabled(user) { return typeof user === 'string' && DISABLED_USERS.has(user.toLowerCase()); }
+function isVC24(user) { return !!user && !isDisabled(user) && VC24_USERS.has(user); }
 
 // Account "vận hành VC24" (hub + tra thông quan + xử lý vận đơn) NHƯNG KHÔNG có
 // quyền kế toán. Nhóm VC24 vẫn có tất cả. Thêm account qua env SHIPPING_USERS="user1,user2".
 const SHIPPING_USERS = new Set(
-  (process.env.SHIPPING_USERS || 'user1').split(',').map(s => s.trim()).filter(Boolean)
+  (process.env.SHIPPING_USERS || '').split(',').map(s => s.trim()).filter(Boolean)
 );
-function isOps(user) { return isVC24(user) || (!!user && SHIPPING_USERS.has(user)); }
-// Tài khoản vận đơn vcNN (vd vc11, vc12) đã được đăng ký chỉ được mở /shipping.
-// Không đưa nhóm này vào isOps/isVC24 để tránh mở hub, dữ liệu công nợ hoặc kế toán.
+function isOps(user) { return isVC24(user) || (!!user && !isDisabled(user) && SHIPPING_USERS.has(user)); }
+// Khôi phục nhóm chỉ được dùng /shipping của bản Production ngày 09/12: VC11, VC12, VC24.
+// So tên nhóm không phân biệt hoa/thường, nhưng xác thực tài khoản vẫn theo username đã đăng ký.
+const SHIPPING_VIEW_USERS = new Set((process.env.SHIPPING_VIEW_USERS ?? 'VC11,VC12,VC24').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
 function isShipping(user) {
-  return isOps(user) || (typeof user === 'string' && /^vc\d{2}$/.test(user) && Object.prototype.hasOwnProperty.call(USERS, user));
+  return !isDisabled(user) && (isOps(user) || (typeof user === 'string' && SHIPPING_VIEW_USERS.has(user.toLowerCase()) && Object.prototype.hasOwnProperty.call(USERS, user)));
 }
 
 const JWT_SECRET = process.env.SESSION_SECRET || 'vh-logistics-change-this-secret';
@@ -164,10 +168,7 @@ function sendTpl(res, file, extra = {}) {
 
 // ── Auth middleware ───────────────────────────────────────────────────────────
 function requireAuth(req, res, next) {
-  const token = req.cookies?.[COOKIE];
-  if (token) {
-    try { jwt.verify(token, JWT_SECRET); return next(); } catch { /* fall through */ }
-  }
+  if (userFromReq(req)) return next();
   if (req.headers.accept?.includes('application/json')) {
     return res.status(401).json({ ok: false, message: 'Unauthorized' });
   }
@@ -189,8 +190,7 @@ app.get('/og.svg', (req, res) => {
 
 // ── Public routes ─────────────────────────────────────────────────────────────
 app.get('/login', (req, res) => {
-  const token = req.cookies?.[COOKIE];
-  try { if (token && jwt.verify(token, JWT_SECRET)) return res.redirect('/'); } catch { /* ok */ }
+  if (userFromReq(req)) return res.redirect('/');
   sendPage(res, 'login.html');
 });
 
@@ -455,7 +455,7 @@ function pwMatches(rec, pw) {
 // Xác thực: nếu có override trong Redis -> so băm; nếu không -> so env USERS.
 // BỎ khoảng trắng thừa đầu/cuối của mật khẩu (khi gõ/tự điền lỡ có dấu cách) -> vẫn nhận.
 async function verifyPassword(user, pw) {
-  if (!user || pw == null) return false;
+  if (!user || isDisabled(user) || pw == null) return false;
   const p = String(pw).trim();
   const ov = await loadPwOverrides();
   if (ov[user]) return pwMatches(ov[user], p);
@@ -506,7 +506,10 @@ async function incUsage(user) {
 }
 
 function userFromReq(req) {
-  try { return jwt.verify(req.cookies[COOKIE], JWT_SECRET).username; } catch { return null; }
+  try {
+    const user = jwt.verify(req.cookies?.[COOKIE], JWT_SECRET).username;
+    return user && !isDisabled(user) ? user : null;
+  } catch { return null; }
 }
 
 // Trang "trung tâm" riêng theo account. Thêm user mới -> thêm 1 dòng tương ứng.
@@ -1187,7 +1190,7 @@ app.get('/demo', (req, res) => {
   sendTpl(res, 'demo.html');
 });
 
-// ── Trang xử lý file vận đơn — nhóm VC24, SHIPPING_USERS và tài khoản vcNN ───
+// ── Trang xử lý file vận đơn — VC24, SHIPPING_USERS và SHIPPING_VIEW_USERS ───
 app.get('/shipping', requireAuth, (req, res) => {
   if (!isShipping(userFromReq(req))) return res.redirect('/');
   sendPage(res, 'views', 'shipping.html');

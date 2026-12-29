@@ -186,20 +186,27 @@
       </div>
       <div class="small muted" id="weekSummary" style="margin-bottom:10px;"></div>
       <!-- View: Đơn hàng -->
+      <style>
+        #weekHead .wsort,#custThead .wsort{all:unset;cursor:pointer;font:inherit;font-weight:700;white-space:nowrap;display:inline-flex;align-items:center;gap:3px}
+        #weekHead .wsort:hover,#custThead .wsort:hover{color:#4f46e5}
+        #weekHead .warr,#custThead .warr{font-size:.68rem;opacity:.45}
+        #weekHead .wsort.on,#custThead .wsort.on{color:#4f46e5}
+        #weekHead .wsort.on .warr,#custThead .wsort.on .warr{opacity:1;color:#4f46e5}
+        #weekHead tr:first-child th,#custThead tr:first-child th{z-index:3}
+        #weekHead tr.wfilter th,#custThead tr.wfilter th{padding:4px 6px;background:#f1f5f9;position:sticky;top:33px;z-index:2}
+        #weekHead .wfinp,#weekHead .wfsel,#custThead .wfinp,#custThead .wfsel{width:100%;min-width:66px;padding:3px 5px;border:1px solid #cbd5e1;border-radius:6px;font-size:.78rem;font-family:inherit;background:#fff}
+      </style>
       <div id="weekOrdersView">
         <div class="filters">
           <input class="grow" id="qWeek" placeholder="🔎 Tìm trong tuần: mã KH, người nhận, SĐT, mã kiện…" oninput="onWeekSearch()" />
           <select id="fPayWeek" onchange="renderWeek()"><option value="">Tất cả TT</option><option value="owe">Chưa thu</option><option value="paid">Đã thu</option></select>
+          <button class="btn sm" id="wFilterBtn" onclick="toggleWeekFilter()" title="Bật/tắt ô lọc theo từng cột">🔽 Lọc cột</button>
+          <button class="btn sm" id="wClearBtn" onclick="clearWeekSortFilter()" title="Xóa sắp xếp & bộ lọc cột" style="display:none">✖️ Xóa lọc/sắp xếp</button>
         </div>
         <div class="small muted" style="margin-bottom:8px;">💡 Mỗi tuần upload 1 file. Bấm 1 dòng để sửa/xóa (tự lưu online).</div>
         <div class="tbl-wrap">
           <table>
-            <thead><tr>
-              <th>Ngày về</th><th>Mã kiện</th><th>Trạng thái hàng</th><th>Mã KH</th><th>Check TT</th><th>Ngày thu</th>
-              <th>SĐT gửi / GC</th><th>Người nhận</th><th>SĐT nhận</th><th>Địa chỉ</th><th>Khu vực</th>
-              <th class="r">KG</th><th class="r">Đơn giá</th><th class="r">Tiền Won (₩)</th><th class="r">Tiền VND (₫)</th>
-              <th>NV giao</th><th class="r">Phụ phí (₫)</th><th class="r">Phụ phí (₩)</th><th class="r">Chi phí ship (₩)</th><th>Ghi chú</th>
-            </tr></thead>
+            <thead id="weekHead"></thead>
             <tbody id="weekBody"></tbody>
           </table>
           <div class="empty" id="weekEmpty">Chưa có dữ liệu tuần này.</div>
@@ -360,12 +367,14 @@
         <button class="btn primary" id="custSelInvBtn" onclick="ctInvoiceSel()" style="display:none">🧾 HĐ mục đã chọn (<span id="ctSelN">0</span>)</button>
         <button class="btn primary" id="custInvoiceBtn" onclick="invoiceSel(true)" style="display:none">🧾 Hóa đơn (đơn chưa thu)</button>
         <button class="btn" id="custInvoiceAllBtn" onclick="invoiceSel(false)" style="display:none">🧾 Hóa đơn tất cả</button>
+        <button class="btn sm" id="cFilterBtn" onclick="toggleCustFilter()" style="display:none">🔽 Lọc cột</button>
+        <button class="btn sm" id="cClearBtn" onclick="clearCustSortFilter()" style="display:none">✖️ Xóa lọc/sắp xếp</button>
       </div>
       <h2 id="custHead" style="font-size:1.2rem;font-weight:800;color:var(--g900);margin:4px 0 14px;display:none"></h2>
       <div id="custSummary" class="stats"></div>
       <div class="tbl-wrap" id="custTblWrap" style="display:none">
         <table>
-          <thead><tr><th style="width:30px"><input type="checkbox" id="ctSelAll" onclick="ctSelAll(this)" title="Chọn tất cả" /></th><th>Ngày về</th><th>Mã kiện</th><th>Check TT</th><th>Ngày thu</th><th>Người nhận</th><th>Khu vực</th><th class="r">KG</th><th class="r">Đơn giá</th><th class="r">Tiền Won (₩)</th><th class="r">Phụ phí (₫)</th><th class="r">Phụ phí (₩)</th><th class="r">Tiền VND (₫)</th><th>Ghi chú</th></tr></thead>
+          <thead id="custThead"></thead>
           <tbody id="custBody"></tbody>
         </table>
       </div>
@@ -634,6 +643,29 @@ function tab(name){
 }
 let EDIT_SOURCE='main';
 let WEEK_SEL='', WPAGE=1, _weekSearchT=null, WEEK_VIEW='orders';
+// Sắp xếp + lọc theo từng cột cho bảng đơn hàng tuần
+let WSORT_KEY='', WSORT_DIR=1, WFILTERS={}, WFILTER_ON=false, _lastWeek=null, _wcolT=null;
+// [field, nhãn cột, kiểu] — 'num' số, 'sel' chọn (ít giá trị), 'date' ngày, 'text' chữ
+const WCOLS=[
+  ['date','Ngày về','date'],['pkg','Mã kiện','text'],['status','Trạng thái hàng','sel'],
+  ['cust','Mã KH','text'],['pay','Check TT','sel'],['paidDate','Ngày thu','date'],
+  ['note','SĐT gửi / GC','text'],['rcv','Người nhận','text'],['rcvPh','SĐT nhận','text'],
+  ['addr','Địa chỉ','text'],['region','Khu vực','sel'],['weight','KG','num'],
+  ['price','Đơn giá','num'],['won','Tiền Won (₩)','num'],['vnd','Tiền VND (₫)','num'],
+  ['staff','NV giao','sel'],['phuPhi','Phụ phí (₫)','num'],['phuPhiWon','Phụ phí (₩)','num'],
+  ['ship','Chi phí ship (₩)','num'],['ghiChu','Ghi chú','text']
+];
+function weekCell(r,k){ return k==='paidDate' ? (paid(r)?(r.paidDate||''):'') : (r[k]==null?'':r[k]); }
+// Sắp xếp + lọc theo từng cột cho bảng "Theo khách hàng"
+let CSORT_KEY='', CSORT_DIR=1, CFILTERS={}, CFILTER_ON=false, _lastCust=null, _ccolT=null;
+const CCOLS=[
+  ['date','Ngày về','date'],['pkg','Mã kiện','text'],['pay','Check TT','sel'],
+  ['paidDate','Ngày thu','date'],['rcv','Người nhận','text'],['region','Khu vực','sel'],
+  ['weight','KG','num'],['price','Đơn giá','num'],['won','Tiền Won (₩)','num'],
+  ['phuPhi','Phụ phí (₫)','num'],['phuPhiWon','Phụ phí (₩)','num'],['vnd','Tiền VND (₫)','num'],
+  ['ghiChu','Ghi chú','text']
+];
+function custCell(r,k){ return k==='paidDate' ? (paid(r)?(r.paidDate||''):'') : (r[k]==null?'':r[k]); }
 let PAY_CUST='';
 let DASH_WEEK='';   // Phân bố nợ: ''=hiện tại (tất cả), hoặc 1 mã tuần -> công nợ LŨY KẾ đến hết tuần đó
 function setDashWeek(w){ DASH_WEEK=w||''; renderDash(); }
@@ -767,8 +799,8 @@ function openPay(cust,msg,selKeys){
   const allUnpaid=ROWS.filter(r=>r.cust===cust && !paid(r));
   const unpaid=sel?allUnpaid.filter(r=>sel.has(r.key)):allUnpaid;
   // Chế độ chọn: nợ = tổng các đơn đã chọn (chưa thu). Chế độ cả khách: công nợ thật (theo tiền đã nhận).
-  const credit=sel?0:creditOf(cust), owe=sel?unpaid.reduce((s,r)=>s+remWonOf(r),0):custDebtWon(cust);
-  const creditVnd=sel?0:creditVndOf(cust), oweVnd=sel?unpaid.reduce((s,r)=>s+remVndOf(r),0):custDebtVnd(cust);
+  const credit=sel?0:Math.max(0,-custBalWon(cust)), owe=sel?unpaid.reduce((s,r)=>s+remWonOf(r),0):custDebtWon(cust);   // dư = trả thừa (đã trừ nợ cũ/đền bù) — khớp hóa đơn
+  const creditVnd=sel?0:Math.max(0,-custBalVnd(cust)), oweVnd=sel?unpaid.reduce((s,r)=>s+remVndOf(r),0):custDebtVnd(cust);
   const hasDebt=owe>0||oweVnd>0;
   const hist=historyOf(cust);
   const lastRate=(function(){try{return localStorage.getItem('vc24_payRate')||'';}catch(e){return '';}})();
@@ -779,8 +811,8 @@ function openPay(cust,msg,selKeys){
       ${unpaid.map((r,i)=>{ const rw=remWonOf(r), rv=remVndOf(r); return `<div class="payitem" data-key="${escA(r.key)}" style="${i?'border-top:1px solid var(--g100);':''}padding:6px 9px;font-size:.82rem;display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
         <span style="min-width:120px;flex:1"><b>${esc(r.pkg||'—')}</b> · ${esc(r.rcv||'(không tên)')}${r.region?' <span class="muted" style="font-size:.72rem">'+esc(r.region)+'</span>':''}${(Number(r.paidPartial)||Number(r.paidPartialVnd))?` <span style="color:#d97706;font-size:.72rem">(đã trả 1 phần)</span>`:''}<div class="muted" style="font-size:.7rem">còn ${[rw?'₩'+rw.toLocaleString('en-US'):'',rv?rv.toLocaleString('en-US')+'₫':''].filter(Boolean).join(' + ')||'0'}</div></span>
         <span style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
-          ${rw?`<input class="piwon" data-key="${escA(r.key)}" data-cap="${rw}" inputmode="numeric" value="${rw.toLocaleString('en-US')}" oninput="onMoneyInput(this);onPayItemWon()" style="width:96px;text-align:right;padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-size:.82rem" title="còn ₩${rw.toLocaleString('en-US')}"/><span style="color:#64748b">₩</span>`:''}
-          ${rv?`<input class="pivnd" data-key="${escA(r.key)}" data-cap="${rv}" inputmode="numeric" value="${rv.toLocaleString('en-US')}" oninput="onMoneyInput(this);onPayItemVnd()" style="width:96px;text-align:right;padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-size:.82rem" title="còn ${rv.toLocaleString('en-US')}₫"/><span style="color:#64748b">₫</span>`:''}
+          <input class="piwon" data-key="${escA(r.key)}" data-cap="${rw}" inputmode="numeric" value="${rw?rw.toLocaleString('en-US'):'0'}" oninput="onMoneyInput(this);onPayItemWon()" style="width:92px;text-align:right;padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-size:.82rem" title="còn ₩${rw.toLocaleString('en-US')}"/><span style="color:#64748b">₩</span>
+          <input class="pivnd" data-key="${escA(r.key)}" data-cap="${rv}" inputmode="numeric" value="${rv?rv.toLocaleString('en-US'):'0'}" oninput="onMoneyInput(this);onPayItemVnd()" style="width:92px;text-align:right;padding:3px 6px;border:1px solid #cbd5e1;border-radius:6px;font-family:inherit;font-size:.82rem" title="còn ${rv.toLocaleString('en-US')}₫"/><span style="color:#64748b">₫</span>
         </span>
       </div>`; }).join('')}
     </div>
@@ -790,18 +822,19 @@ function openPay(cust,msg,selKeys){
     ${credit>0?`<div class="small" style="color:var(--green);margin:-2px 0 6px">Đã trả trước (Won): <b>₩${credit.toLocaleString('en-US')}</b></div>`:''}
     ${creditVnd>0?`<div class="small" style="color:var(--green);margin:-2px 0 6px">Đã trả trước (VND): <b>${creditVnd.toLocaleString('en-US')} ₫</b></div>`:''}
     ${hasDebt?`
-    ${owe>0?`
+    ${(owe>0||sel)?`
     <label class="field" style="margin:12px 0 2px"><span style="font-size:.8rem;font-weight:700;color:var(--g600)">Số tiền đã nhận (₩ Won)${sel?' — tổng các đơn ở trên':''}</span></label>
     <input id="payAmt" class="ef" inputmode="numeric" value="${owe.toLocaleString('en-US')}" oninput="onMoneyInput(this)${sel?';onPayTotalWon()':''}" style="font-size:1.05rem;font-weight:700" />
-    ${!sel?`<details style="margin-top:6px">
-      <summary style="cursor:pointer;font-size:.82rem;color:#2563eb;user-select:none">💱 Khách trả bằng VND? Nhập VND + tỷ giá → tự tính ra Won</summary>
+    <details style="margin-top:6px"${sel?' open':''}>
+      <summary style="cursor:pointer;font-size:.82rem;color:#2563eb;user-select:none">💱 Khách trả bằng VND? Nhập VND + tỷ giá → tự tính ra Won → trừ nợ</summary>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:flex-end">
         <div style="flex:1;min-width:130px"><div style="font-size:.75rem;font-weight:700;color:var(--g600);margin-bottom:2px">Số VND đã nhận</div><input id="payVndSrc" class="ef" inputmode="numeric" placeholder="0" oninput="onMoneyInput(this);calcVndToWon()" /></div>
         <div style="width:130px"><div style="font-size:.75rem;font-weight:700;color:var(--g600);margin-bottom:2px">Tỷ giá (1₩ = ? ₫)</div><input id="payRate" class="ef" inputmode="decimal" placeholder="vd 18.5" value="${escA(lastRate)}" oninput="calcVndToWon()" /></div>
       </div>
       <div class="small" id="payVndCalc" style="margin-top:5px;color:#16a34a;font-weight:700"></div>
-    </details>`:''}`:''}
-    ${oweVnd>0?`
+      ${sel?`<div class="small muted" style="margin-top:4px">Won quy đổi sẽ tự chia cho các đơn đã chọn (đơn trên trả đủ trước). Thu tối đa bằng nợ của các đơn đã chọn.</div>`:''}
+    </details>`:''}
+    ${(oweVnd>0||sel)?`
     <label class="field" style="margin:12px 0 2px"><span style="font-size:.8rem;font-weight:700;color:var(--g600)">Số tiền đã nhận (₫ VND)${sel?' — tổng các đơn ở trên':''}</span></label>
     <input id="payAmtVnd" class="ef" inputmode="numeric" value="${oweVnd.toLocaleString('en-US')}" oninput="onMoneyInput(this)${sel?';onPayTotalVnd()':''}" style="font-size:1.05rem;font-weight:700" />`:''}
     <div class="small muted" style="margin-top:5px">Mặc định = ${sel?'tổng các đơn đã chọn':'toàn bộ nợ'}. <b>Nhập số NHỎ HƠN cũng được</b> (trả từng phần) — phần dư tự gạch nợ ở lần sau. Để trống/0 loại tiền nào thì không thu loại đó.</div>
@@ -928,7 +961,9 @@ function calcVndToWon(){
   if(vnd>0 && rate>0){
     const won=Math.round(vnd/rate);
     if($('payAmt')) $('payAmt').value=won.toLocaleString('en-US');
-    if(out) out.innerHTML=`= ₩${won.toLocaleString('en-US')} <span style="color:#94a3b8;font-weight:400">(${vnd.toLocaleString('en-US')} ₫ ÷ ${rate})</span>`;
+    if(PAY_SEL_KEYS){ try{ onPayTotalWon(); }catch(e){} }   // chế độ chọn đơn: chia Won quy đổi về từng đơn (cap theo nợ đơn)
+    const shown=(PAY_SEL_KEYS&&$('payAmt'))?money($('payAmt').value):won;
+    if(out) out.innerHTML=`= ₩${shown.toLocaleString('en-US')} <span style="color:#94a3b8;font-weight:400">(${vnd.toLocaleString('en-US')} ₫ ÷ ${rate})</span>${(PAY_SEL_KEYS&&shown<won)?` <span style="color:#dc2626">· dư ₩${(won-shown).toLocaleString('en-US')} vượt nợ đơn đã chọn, không thu</span>`:''}`;
     try{ localStorage.setItem('vc24_payRate', String(rate)); }catch(e){}
   } else if(out) out.innerHTML='';
 }
@@ -1073,8 +1108,8 @@ function buildWeekPicker(){
   sel.innerHTML=keys.map(k=>`<option value="${escA(k)}"${k===WEEK_SEL?' selected':''}>${esc(k?weekLabel(k):'(chưa rõ tuần)')} · ${g[k].length} đơn</option>`).join('');
 }
 function weekChanged(){ WEEK_SEL=$('weekSel').value; WPAGE=1; renderWeek(); }
-function onWeekSearch(){ clearTimeout(_weekSearchT); _weekSearchT=setTimeout(()=>{ WPAGE=1; renderWeekOrders(); },180); }
-function weekPage(n){ WPAGE=n; renderWeekOrders(); const w=$('weekBody').closest('.tbl-wrap'); if(w)w.scrollTop=0; }
+function onWeekSearch(){ clearTimeout(_weekSearchT); _weekSearchT=setTimeout(()=>{ WPAGE=1; renderWeekBody(); },180); }
+function weekPage(n){ WPAGE=n; renderWeekBody(); const w=$('weekBody').closest('.tbl-wrap'); if(w)w.scrollTop=0; }
 function weekRowsAll(){ const g=weekGroups(); return (g[WEEK_SEL]||[]).slice(); }
 function setWeekView(v){
   WEEK_VIEW=v;
@@ -1085,6 +1120,7 @@ function setWeekView(v){
 }
 function renderWeek(){
   buildWeekPicker();
+  if(_lastWeek!==WEEK_SEL){ _lastWeek=WEEK_SEL; WSORT_KEY=''; WSORT_DIR=1; WFILTERS={}; WPAGE=1; }
   $('weekInfo').textContent = WEEK_SEL ? weekLabel(WEEK_SEL) : '';
   const all=weekRowsAll(), owe=all.filter(r=>!paid(r));
   const oweVnd=sumVnd(owe);
@@ -1093,16 +1129,62 @@ function renderWeek(){
     : 'Không có dữ liệu tuần này.';
   if(WEEK_VIEW==='debt') renderWeekDebt(); else renderWeekOrders();
 }
-function renderWeekOrders(){
-  const body=$('weekBody'), empty=$('weekEmpty'); if(!body) return;
+// Danh sách đơn tuần SAU khi lọc (ô tìm + lọc TT + lọc từng cột) và sắp xếp
+function weekRowsFiltered(){
   let rows=weekRowsAll();
   const q=noVN(($('qWeek').value)||''), fp=$('fPayWeek').value;
+  const fcols=Object.entries(WFILTERS).filter(([,v])=>v!=null&&String(v)!=='');
   rows=rows.filter(r=>{
     if(fp==='paid' && !paid(r)) return false;
     if(fp==='owe' && paid(r)) return false;
     if(q){ if(!noVN([r.cust,r.rcv,r.rcvPh,r.pkg,r.addr,r.note,r.ghiChu].join(' ')).includes(q)) return false; }
+    for(const [k,fv] of fcols){
+      const meta=WCOLS.find(c=>c[0]===k), type=meta?meta[2]:'text';
+      const cell=weekCell(r,k);
+      if(type==='sel'){ if(String(cell).trim()!==String(fv)) return false; }
+      else { if(!noVN(String(cell)).includes(noVN(String(fv)))) return false; }
+    }
     return true;
   });
+  if(WSORT_KEY){
+    const meta=WCOLS.find(c=>c[0]===WSORT_KEY), type=meta?meta[2]:'text';
+    rows=rows.slice().sort((a,b)=>{
+      if(type==='num'){ return WSORT_DIR*((Number(a[WSORT_KEY])||0)-(Number(b[WSORT_KEY])||0)); }
+      const x=String(weekCell(a,WSORT_KEY)), y=String(weekCell(b,WSORT_KEY));
+      return WSORT_DIR*x.localeCompare(y,'vi',{numeric:true});
+    });
+  }
+  return rows;
+}
+// Vẽ phần đầu bảng (tiêu đề bấm để sắp xếp + hàng ô lọc theo cột)
+function buildWeekHead(){
+  const head=$('weekHead'); if(!head) return;
+  const rowsAll=weekRowsAll();
+  const arr=k=> WSORT_KEY===k ? (WSORT_DIR===1?'▲':'▼') : '↕';
+  const hrow='<tr>'+WCOLS.map(([k,lab,type])=>{
+    const cls=type==='num'?' class="r"':'';
+    const on=WSORT_KEY===k?' on':'';
+    return `<th${cls}><button type="button" class="wsort${on}" onclick="setWeekSort('${k}')" title="Sắp xếp theo ${esc(lab)}">${esc(lab)}<span class="warr">${arr(k)}</span></button></th>`;
+  }).join('')+'</tr>';
+  let frow='';
+  if(WFILTER_ON){
+    frow='<tr class="wfilter">'+WCOLS.map(([k,lab,type])=>{
+      const cls=type==='num'?' class="r"':'';
+      if(type==='sel'){
+        const vals=[...new Set(rowsAll.map(r=>String(weekCell(r,k)).trim()).filter(x=>x!==''))].sort((a,b)=>a.localeCompare(b,'vi',{numeric:true}));
+        return `<th${cls}><select class="wfsel" onchange="onWeekColFilter('${k}',this.value)"><option value="">Tất cả</option>${vals.map(v=>`<option value="${escA(v)}"${WFILTERS[k]===v?' selected':''}>${esc(v)}</option>`).join('')}</select></th>`;
+      }
+      return `<th${cls}><input class="wfinp" value="${escA(WFILTERS[k]||'')}" oninput="onWeekColFilter('${k}',this.value)" placeholder="lọc…" /></th>`;
+    }).join('')+'</tr>';
+  }
+  head.innerHTML=hrow+frow;
+  const hasFilter=Object.values(WFILTERS).some(v=>v!=null&&String(v)!=='');
+  const cb=$('wClearBtn'); if(cb) cb.style.display=(WSORT_KEY||hasFilter)?'inline-flex':'none';
+}
+// Chỉ vẽ lại phần thân + phân trang (không đụng đầu bảng -> ô lọc không mất focus khi gõ)
+function renderWeekBody(){
+  const body=$('weekBody'), empty=$('weekEmpty'); if(!body) return;
+  const rows=weekRowsFiltered();
   if(!rows.length){ body.innerHTML=''; empty.style.display='block'; $('weekPager').innerHTML=''; return; }
   empty.style.display='none';
   const total=rows.length, pages=Math.max(1,Math.ceil(total/PAGE_SIZE)); if(WPAGE>pages)WPAGE=pages; if(WPAGE<1)WPAGE=1;
@@ -1110,6 +1192,16 @@ function renderWeekOrders(){
   body.innerHTML=pageRows.map(r=>rowHTML(r,'main')).join('');
   $('weekPager').innerHTML = pages>1?`<button class="btn sm" ${WPAGE<=1?'disabled':''} onclick="weekPage(${WPAGE-1})">« Trước</button><span class="small">Trang ${WPAGE}/${pages} · ${start+1}–${start+pageRows.length}/${total}</span><button class="btn sm" ${WPAGE>=pages?'disabled':''} onclick="weekPage(${WPAGE+1})">Sau »</button>`:'';
 }
+function renderWeekOrders(){ buildWeekHead(); renderWeekBody(); }
+function setWeekSort(k){
+  if(WSORT_KEY!==k){ WSORT_KEY=k; WSORT_DIR=1; }
+  else if(WSORT_DIR===1){ WSORT_DIR=-1; }
+  else { WSORT_KEY=''; WSORT_DIR=1; }
+  WPAGE=1; buildWeekHead(); renderWeekBody();
+}
+function onWeekColFilter(k,v){ WFILTERS[k]=v; WPAGE=1; clearTimeout(_wcolT); _wcolT=setTimeout(()=>{ renderWeekBody(); const cb=$('wClearBtn'); if(cb){ const hasF=Object.values(WFILTERS).some(x=>x!=null&&String(x)!==''); cb.style.display=(WSORT_KEY||hasF)?'inline-flex':'none'; } },180); }
+function toggleWeekFilter(){ WFILTER_ON=!WFILTER_ON; const b=$('wFilterBtn'); if(b) b.classList.toggle('active',WFILTER_ON); buildWeekHead(); renderWeekBody(); }
+function clearWeekSortFilter(){ WSORT_KEY=''; WSORT_DIR=1; WFILTERS={}; WPAGE=1; buildWeekHead(); renderWeekBody(); }
 /* ---- Chi phí vận chuyển theo tuần (lấy từ cột "Chi phí ship" trong file) ---- */
 function regKey(r){ return String((r&&r.region)||'').trim() || '(không khu vực)'; }
 function weekCostBreakdown(rows){
@@ -1559,7 +1651,10 @@ function openEdit(key,src){
     return `<div class="field"${wide}><label>${lab}</label>${inp}</div>`;
   }).join('')+'</div>'+
     `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:10px;flex-wrap:wrap">
-       <button class="btn" style="border-color:#fecaca;color:#dc2626" onclick="deleteCur()">🗑 Xóa đơn này</button>
+       <div style="display:flex;gap:8px;flex-wrap:wrap">
+         <button class="btn" style="border-color:#fecaca;color:#dc2626" onclick="deleteCur()">🗑 Xóa đơn này</button>
+         ${EDIT_SOURCE==='draft'?'':`<button class="btn" style="border-color:#86efac;color:var(--green)" onclick="payFromEdit('${escJs(r.cust||'')}','${escJs(r.key)}')">💵 Thu tiền đơn này</button>`}
+       </div>
        <span class="small muted">${EDIT_SOURCE==='draft'?'Sửa mã kiện cho khỏi trùng (vd thêm -01) trước khi đẩy lên tổng.':'Mã kiện là khóa duy nhất — không sửa được.'}</span>
      </div>`;
   $('editModal').classList.add('show');
@@ -1572,6 +1667,10 @@ function calcWon(){
   const el=$('ef_won'); if(el){ el.value=won?grp(String(won)):''; el.focus(); }
 }
 function closeEdit(){ $('editModal').classList.remove('show'); EDIT_KEY=''; }
+// Từ modal Sửa đơn -> mở thẳng trang thu tiền của khách (cả khách, không lọc đơn).
+// Thu TIỀN RIÊNG đơn đang sửa: mở màn thu ở chế độ "đơn đã chọn" chỉ gồm đơn này.
+// Đơn đã ĐÃ TT -> openPay báo "đã thu" (không thu lại, tránh thu trùng). Đơn chưa thu -> điền sẵn số còn nợ của đơn.
+function payFromEdit(cust,key){ if(!cust){ alert('Đơn này chưa có mã khách hàng.'); return; } closeEdit(); openPay(cust,'',key?new Set([key]):null); }
 function saveEdit(){
   const k=EDIT_KEY;
   const pool=EDIT_SOURCE==='draft'?((DRAFT&&DRAFT.rows)||[]):ROWS;
@@ -1781,15 +1880,18 @@ document.addEventListener('click',e=>{ if(!e.target.closest('.combo')){ const l=
 function invoiceSel(o){ openInvoice(CUST_SEL,o); }
 function renderCust(){
   const c=CUST_SEL, rows=ROWS.filter(r=>r.cust===c), has=!!c&&rows.length;
+  if(_lastCust!==c){ _lastCust=c; CSORT_KEY=''; CSORT_DIR=1; CFILTERS={}; }   // đổi khách -> reset sắp xếp/lọc
   $('custInvoiceBtn').style.display=has?'inline-flex':'none'; $('custInvoiceAllBtn').style.display=has?'inline-flex':'none';
+  $('cFilterBtn').style.display=has?'inline-flex':'none';
   $('custTblWrap').style.display=has?'block':'none'; $('custEmpty').style.display=has?'none':'block';
   const owe0=has?rows.filter(r=>!paid(r)):[];
-  $('custPayBtn').style.display=(has&&owe0.length)?'inline-flex':'none';
-  const ch=$('custHead');
   const oweW0=custDebtWon(c), oweV0=custDebtVnd(c);
+  // Hiện nút "Thu tiền" khi còn đơn chưa thu HOẶC còn nợ (gồm nợ cũ dù mọi đơn đã ĐÃ TT).
+  $('custPayBtn').style.display=(has&&(owe0.length||oweW0>0||oweV0>0))?'inline-flex':'none';
+  const ch=$('custHead');
   if(has){ ch.style.display='block'; ch.innerHTML=`👤 ${esc(c)} <span style="font-weight:600;color:var(--g400);font-size:.9rem">— ${rows.length} đơn`+((owe0.length||oweW0||oweV0)?`, còn nợ <b style="color:#e11d48">${oweText(oweW0,oweV0)}</b>`:`, <b style="color:var(--green)">đã thu hết</b>`)+`</span>`; }
   else ch.style.display='none';
-  if(!has){ $('custSummary').innerHTML=''; return; }
+  if(!has){ $('custSummary').innerHTML=''; $('cClearBtn').style.display='none'; return; }
   const owe=rows.filter(r=>!paid(r)); const oweVnd=custDebtVnd(c);
   const oweWonC=custDebtWon(c), paidWonC=paidWonOf(c);
   $('custSummary').innerHTML=
@@ -1797,7 +1899,63 @@ function renderCust(){
     stat('Tổng đơn',rows.length,'','')+stat('Đơn chưa thu',owe.length,owe.length?'owe':'','')+
     stat('Còn nợ (KRW)','₩'+oweWonC.toLocaleString('en-US'),'owe', oweVnd?(oweVnd.toLocaleString('en-US')+' ₫ (VND)'):'')+
     (SHOW_PAID?`<div class="stat" style="cursor:pointer;border-color:#86efac" onclick="showCustHistory('${escJs(c)}')"><div class="lab">💰 Đã trả (KRW) — bấm xem lịch sử ›</div><div class="val paid">₩${paidWonC.toLocaleString('en-US')}</div></div>`:'');
-  $('custBody').innerHTML=rows.map(r=>`<tr class="rowclick" onclick="openEdit('${escJs(r.key)}')">
+  buildCustHead(); renderCustBody();
+  ctUpdateSelBtn();
+}
+// Các đơn của khách đang chọn, sau khi áp bộ lọc theo cột + sắp xếp (dùng cho phần thân bảng).
+function custRowsView(){
+  let rows=ROWS.filter(r=>r.cust===CUST_SEL);
+  const fcols=Object.entries(CFILTERS).filter(([,v])=>v!=null&&String(v)!=='');
+  rows=rows.filter(r=>{
+    for(const [k,fv] of fcols){
+      const meta=CCOLS.find(c=>c[0]===k), type=meta?meta[2]:'text';
+      const cell=custCell(r,k);
+      if(type==='sel'){ if(String(cell).trim()!==String(fv)) return false; }
+      else { if(!noVN(String(cell)).includes(noVN(String(fv)))) return false; }
+    }
+    return true;
+  });
+  if(CSORT_KEY){
+    const meta=CCOLS.find(c=>c[0]===CSORT_KEY), type=meta?meta[2]:'text';
+    rows=rows.slice().sort((a,b)=>{
+      if(type==='num'){ return CSORT_DIR*((Number(a[CSORT_KEY])||0)-(Number(b[CSORT_KEY])||0)); }
+      const x=String(custCell(a,CSORT_KEY)), y=String(custCell(b,CSORT_KEY));
+      return CSORT_DIR*x.localeCompare(y,'vi',{numeric:true});
+    });
+  }
+  return rows;
+}
+// Vẽ đầu bảng (tiêu đề bấm để sắp xếp + hàng ô lọc theo cột).
+function buildCustHead(){
+  const head=$('custThead'); if(!head) return;
+  const base=ROWS.filter(r=>r.cust===CUST_SEL);
+  const allSel=CT_SEL.size>0 && CT_SEL.size===base.length;
+  const arr=k=> CSORT_KEY===k ? (CSORT_DIR===1?'▲':'▼') : '↕';
+  const hrow='<tr><th style="width:30px"><input type="checkbox" id="ctSelAll" onclick="ctSelAll(this)" title="Chọn tất cả" '+(allSel?'checked':'')+' /></th>'+CCOLS.map(([k,lab,type])=>{
+    const cls=type==='num'?' class="r"':'';
+    const on=CSORT_KEY===k?' on':'';
+    return `<th${cls}><button type="button" class="wsort${on}" onclick="setCustSort('${k}')" title="Sắp xếp theo ${esc(lab)}">${esc(lab)}<span class="warr">${arr(k)}</span></button></th>`;
+  }).join('')+'</tr>';
+  let frow='';
+  if(CFILTER_ON){
+    frow='<tr class="wfilter"><th></th>'+CCOLS.map(([k,lab,type])=>{
+      const cls=type==='num'?' class="r"':'';
+      if(type==='sel'){
+        const vals=[...new Set(base.map(r=>String(custCell(r,k)).trim()).filter(x=>x!==''))].sort((a,b)=>a.localeCompare(b,'vi',{numeric:true}));
+        return `<th${cls}><select class="wfsel" onchange="onCustColFilter('${k}',this.value)"><option value="">Tất cả</option>${vals.map(v=>`<option value="${escA(v)}"${CFILTERS[k]===v?' selected':''}>${esc(v)}</option>`).join('')}</select></th>`;
+      }
+      return `<th${cls}><input class="wfinp" value="${escA(CFILTERS[k]||'')}" oninput="onCustColFilter('${k}',this.value)" placeholder="lọc…" /></th>`;
+    }).join('')+'</tr>';
+  }
+  head.innerHTML=hrow+frow;
+  updateCustClearBtn();
+}
+// Chỉ vẽ lại phần thân (không đụng đầu bảng -> ô lọc không mất focus khi gõ).
+function renderCustBody(){
+  const body=$('custBody'); if(!body) return;
+  const rows=custRowsView();
+  if(!rows.length){ body.innerHTML='<tr><td colspan="14" style="text-align:center;color:var(--g400);padding:18px">(không có đơn khớp bộ lọc)</td></tr>'; return; }
+  body.innerHTML=rows.map(r=>`<tr class="rowclick" onclick="openEdit('${escJs(r.key)}')">
     <td onclick="event.stopPropagation()" style="text-align:center"><input type="checkbox" ${CT_SEL.has(r.key)?'checked':''} onclick="ctToggle('${escJs(r.key)}',this)" /></td>
     <td>${esc(r.date)}</td><td style="font-weight:700">${esc(r.pkg)}</td>
     <td><span class="pill ${paid(r)?'paid':'owe'}">${esc(r.pay||'—')}</span>${(!paid(r)&&(Number(r.paidPartial)||Number(r.paidPartialVnd)))?`<div style="font-size:.68rem;color:#d97706;margin-top:2px">đã trả ${[Number(r.paidPartial)?'₩'+Number(r.paidPartial).toLocaleString('en-US'):'',Number(r.paidPartialVnd)?Number(r.paidPartialVnd).toLocaleString('en-US')+'₫':''].filter(Boolean).join('+')} · còn ${[remWonOf(r)?'₩'+remWonOf(r).toLocaleString('en-US'):'',remVndOf(r)?remVndOf(r).toLocaleString('en-US')+'₫':''].filter(Boolean).join('+')||'0'}</div>`:''}</td>
@@ -1806,9 +1964,17 @@ function renderCust(){
     <td class="r num">${fmtKg(r.weight)}</td><td class="r num">${fmtWon(r.price)}</td><td class="r num">${fmtWon(r.won)}</td>
     <td class="r num">${fmtVnd(r.phuPhi)}</td><td class="r num">${fmtWon(r.phuPhiWon)}</td><td class="r num">${fmtVnd(r.vnd)}</td><td>${esc(r.ghiChu)}</td>
   </tr>`).join('');
-  const sa=$('ctSelAll'); if(sa) sa.checked = CT_SEL.size>0 && CT_SEL.size===rows.length;
-  ctUpdateSelBtn();
 }
+function updateCustClearBtn(){ const cb=$('cClearBtn'); if(!cb) return; const hasF=Object.values(CFILTERS).some(v=>v!=null&&String(v)!==''); cb.style.display=(CSORT_KEY||hasF)?'inline-flex':'none'; }
+function setCustSort(k){
+  if(CSORT_KEY!==k){ CSORT_KEY=k; CSORT_DIR=1; }
+  else if(CSORT_DIR===1){ CSORT_DIR=-1; }
+  else { CSORT_KEY=''; CSORT_DIR=1; }
+  buildCustHead(); renderCustBody();
+}
+function onCustColFilter(k,v){ CFILTERS[k]=v; clearTimeout(_ccolT); _ccolT=setTimeout(()=>{ renderCustBody(); updateCustClearBtn(); },180); }
+function toggleCustFilter(){ CFILTER_ON=!CFILTER_ON; const b=$('cFilterBtn'); if(b) b.classList.toggle('active',CFILTER_ON); buildCustHead(); renderCustBody(); }
+function clearCustSortFilter(){ CSORT_KEY=''; CSORT_DIR=1; CFILTERS={}; buildCustHead(); renderCustBody(); }
 function ctToggle(key,el){ if(el.checked)CT_SEL.add(key); else CT_SEL.delete(key); const sa=$('ctSelAll'); if(sa){ const n=ROWS.filter(r=>r.cust===CUST_SEL).length; sa.checked=CT_SEL.size>0&&CT_SEL.size===n; } ctUpdateSelBtn(); }
 function ctSelAll(el){ const rows=ROWS.filter(r=>r.cust===CUST_SEL); if(el.checked) rows.forEach(r=>CT_SEL.add(r.key)); else CT_SEL.clear(); renderCust(); }
 function ctUpdateSelBtn(){ const b=$('custSelInvBtn'); const n=CT_SEL.size; if(b){ b.style.display=n?'inline-flex':'none'; const c=$('ctSelN'); if(c)c.textContent=n; }
@@ -2192,9 +2358,10 @@ function exportInvoiceXlsx(){
   const ws=XLSX.utils.aoa_to_sheet(aoa);
   // Gắn CÔNG THỨC Excel cho bảng kê lũy kế: Cộng tuần=Σđơn, Tổng TT=cộng+nợ cũ, Còn lại=tổng TT+Σđã TT, Nợ cũ=còn lại tuần trước.
   stmtF.forEach(({r,c,f,v})=>{ const a=XLSX.utils.encode_cell({r,c}); const s=ws[a]&&ws[a].s; ws[a]={t:'n',f,v}; if(s)ws[a].s=s; });
-  // Công thức Tiền Won (cột J) = KG (H) × Đơn giá (I) — CHỈ khi số Won thật khớp KG×Đơn giá.
+  // Công thức Tiền Won (cột J) = ROUND(KG (H) × Đơn giá (I)) — LÀM TRÒN TỪNG ĐƠN để SUM khớp số Won đã in từng dòng.
+  // (Không làm tròn thì SUM cộng số thô kg×giá rồi tròn 1 lần -> lệch vài ₩ so với tổng các dòng.)
   // Đơn nào sửa tay (Won ≠ KG×Đơn giá) thì GIỮ NGUYÊN số thật, không ép công thức để khỏi sai lệch.
-  itemRefs.forEach(({ar,r})=>{ const w=Number(r.weight)||0, p=Number(r.price)||0, won=Number(r.won)||0; if(w>0&&p>0&&Math.abs(w*p-won)<1){ const R=ar+1; const a=XLSX.utils.encode_cell({r:ar,c:9}); ws[a]={t:'n',f:'H'+R+'*I'+R,v:won}; } });
+  itemRefs.forEach(({ar,r})=>{ const w=Number(r.weight)||0, p=Number(r.price)||0, won=Number(r.won)||0; if(w>0&&p>0&&Math.abs(w*p-won)<1){ const R=ar+1; const a=XLSX.utils.encode_cell({r:ar,c:9}); ws[a]={t:'n',f:'ROUND(H'+R+'*I'+R+',0)',v:won}; } });
   // Highlight nền cam ô KG (cột H) cho đơn dưới 2.5 kg — dễ soi hàng nhẹ
   itemRefs.forEach(({ar,r})=>{ const w=Number(r.weight)||0; if(w>0&&w<2.5){ const a=XLSX.utils.encode_cell({r:ar,c:7}); if(ws[a]) ws[a].s=Object.assign(ws[a].s||{},{fill:{fgColor:{rgb:'FFC000'}},font:{bold:true}}); } });
   // Tô đậm dòng tiêu đề tuần + dòng cộng tuần (khi tách nhóm)

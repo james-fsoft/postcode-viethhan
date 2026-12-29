@@ -1352,6 +1352,7 @@ const LANGS = {
     trialTag: 'Dùng thử',
     planTrial: 'Gói dùng thử', planPro: 'Gói Pro', planEnterprise: 'Gói Enterprise',
     usageLeft: (left, max, per) => `Còn ${left}/${max} lượt tra cứu (mỗi lượt tối đa ${per} địa chỉ)`,
+    usageItemsLeft: (left, max) => `Còn ${left}/${max} địa chỉ có thể tra cứu`,
     errTooMany: (n) => `Gói dùng thử: mỗi lượt tối đa ${n} địa chỉ. Vui lòng giảm bớt rồi thử lại.`,
     limitTitle: 'Đã hết lượt dùng thử',
     limitBody: (max) => `Bạn đã sử dụng hết ${max} lượt tra cứu của gói dùng thử. Vui lòng liên hệ quản trị viên để nâng cấp gói và tiếp tục sử dụng.`,
@@ -1482,6 +1483,7 @@ const LANGS = {
     trialTag: 'Trial',
     planTrial: 'Trial plan', planPro: 'Pro plan', planEnterprise: 'Enterprise plan',
     usageLeft: (left, max, per) => `${left}/${max} lookups left (max ${per} addresses each)`,
+    usageItemsLeft: (left, max) => `${left}/${max} addresses left`,
     errTooMany: (n) => `Trial plan: max ${n} addresses per lookup. Please reduce and try again.`,
     limitTitle: 'Trial limit reached',
     limitBody: (max) => `You have used all ${max} trial lookups. Please contact the administrator to upgrade your plan and continue.`,
@@ -1612,6 +1614,7 @@ const LANGS = {
     trialTag: '체험판',
     planTrial: '체험판', planPro: '프로 요금제', planEnterprise: '엔터프라이즈',
     usageLeft: (left, max, per) => `남은 조회 ${left}/${max}회 (1회당 최대 ${per}개 주소)`,
+    usageItemsLeft: (left, max) => `남은 주소 ${left}/${max}개`,
     errTooMany: (n) => `체험판: 1회당 최대 ${n}개 주소까지. 줄인 후 다시 시도하세요.`,
     limitTitle: '체험 횟수 소진',
     limitBody: (max) => `체험판 조회 ${max}회를 모두 사용했습니다. 계속 이용하려면 관리자에게 문의하여 업그레이드하세요.`,
@@ -2459,7 +2462,8 @@ function formatBytes(b) { return b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' K
 let SERVER_JUSO_KEY = null;
 let SERVER_HAS_UNIPASS = false;
 let USER_PLAN = 'trial', MAX_LOOKUPS = 15, MAX_PER_LOOKUP = 30, USERNAME = 'user', CONTACT = '';
-let USED = 0;           // số lượt đã dùng, lấy từ server
+let MAX_ITEMS = 0;      // >0: gói tính theo item (tổng số địa chỉ được tra)
+let USED = 0;           // đã dùng (lượt, hoặc item nếu MAX_ITEMS>0) — lấy từ server
 let IS_GUEST = false;   // khách chưa đăng nhập
 let CAN_UPLOAD = true;  // được upload Excel hay không
 let MAX_UPLOAD = 30;    // số địa chỉ tối đa mỗi lần upload Excel
@@ -2475,17 +2479,25 @@ function updateUserChip() {
   document.getElementById('userAvatar').textContent = USERNAME.charAt(0);
   document.getElementById('userName').textContent   = USERNAME;
   const planEl = document.getElementById('userPlan');
-  const planKey = USER_PLAN === 'pro' ? 'planPro'
+  const planKey = (USER_PLAN === 'pro' || USER_PLAN === 'pro10k') ? 'planPro'
                : USER_PLAN === 'enterprise' ? 'planEnterprise'
                : 'planTrial';
   planEl.textContent = t(planKey);
-  planEl.className = 'user-plan ' + USER_PLAN;
+  planEl.className = 'user-plan ' + (USER_PLAN === 'pro10k' ? 'pro' : USER_PLAN);
 }
 
 function updateUsageBadge() {
   const el = document.getElementById('usageBanner');
   if (!el) return;
-  if (MAX_LOOKUPS > 0) {
+  if (MAX_ITEMS > 0) {
+    // Gói tính theo item (số địa chỉ)
+    el.style.display = 'flex';
+    const tag = el.querySelector('.usage-tag');
+    if (tag) { tag.textContent = 'PRO'; tag.removeAttribute('data-i18n'); }
+    const left = Math.max(0, MAX_ITEMS - USED);
+    document.getElementById('usageText').textContent = t('usageItemsLeft', left.toLocaleString('en-US'), MAX_ITEMS.toLocaleString('en-US'));
+    el.classList.toggle('low', left <= 500);
+  } else if (MAX_LOOKUPS > 0) {
     el.style.display = 'flex';
     const left = lookupsLeft();
     document.getElementById('usageText').textContent = t('usageLeft', left, MAX_LOOKUPS, MAX_PER_LOOKUP);
@@ -2605,6 +2617,7 @@ function applyAccessUI() {
     }
     USER_PLAN      = cfg.plan        || 'trial';
     MAX_LOOKUPS    = cfg.maxLookups  ?? 15;
+    MAX_ITEMS      = cfg.maxItems    ?? 0;
     MAX_PER_LOOKUP = cfg.maxPerLookup ?? 30;
     USERNAME       = cfg.username    || 'user';
     CONTACT        = cfg.contact     || '';

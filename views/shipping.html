@@ -117,15 +117,15 @@
   <!-- Top bar -->
   <div class="topbar">
     <div class="brand-area">
-      <a id="shippingHome" href="/" title="Home"><img src="/logo.png" alt="Vietnam - Korea Logistics" style="cursor:pointer" /></a>
+      <a href="/vc24global-main" id="navHubShip" title="Trung tâm VC24"><img src="/logo.png" alt="Vietnam - Korea Logistics" style="cursor:pointer" /></a>
       <div>
         <div class="brand-name">Vietnam - Korea Logistics</div>
         <div class="brand-sub" data-i18n="brandSub">Xử lý file vận đơn</div>
       </div>
     </div>
     <div class="topbar-right">
-      <a href="/vc24/ke-toan" id="navKeToanShip" style="display:none;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;border:1.5px solid var(--line,#e2e8f0);background:#fff;color:var(--blue,#1e40af);font-size:.8rem;font-weight:700;text-decoration:none">🧾 Kế toán</a>
-      <a id="navTrackingShip" href="/tracking" style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;border:1.5px solid var(--line,#e2e8f0);background:#fff;color:var(--blue,#1e40af);font-size:.8rem;font-weight:700;text-decoration:none">📦 Tra thông quan</a>
+      <a href="/vc24/ke-toan" id="navKeToanShip" style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;border:1.5px solid var(--line,#e2e8f0);background:#fff;color:var(--blue,#1e40af);font-size:.8rem;font-weight:700;text-decoration:none">🧾 Kế toán</a>
+      <a href="/vc24global" id="navTraTQShip" style="display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:8px;border:1.5px solid var(--line,#e2e8f0);background:#fff;color:var(--blue,#1e40af);font-size:.8rem;font-weight:700;text-decoration:none">📦 Tra thông quan</a>
       <select class="lang-select" id="langSelect" onchange="setLang(this.value)">
         <option value="vi" data-i18n="langVI">Tiếng Việt</option>
         <option value="en" data-i18n="langEN">Tiếng Anh</option>
@@ -693,7 +693,7 @@ function normalizeReviewText(value) {
 
 function markShippingWorkbook(workbook, addressColumn, keywords) {
   const terms = keywords.split(/[,\n]+/u).map(normalizeReviewText).filter(Boolean);
-  const pattern = terms.map(term => term.replace(/[.*+?^${}()|[\]\\]/g, '\\// ── Init ─')).join('|');
+  const pattern = terms.map(term => Array.from(term, ch => ('.*+?^${}()|[]'.includes(ch) || ch.charCodeAt(0) === 92) ? String.fromCharCode(92) + ch : ch).join('')).join('|');
   const keywordMatch = pattern ? new RegExp('(?:^|[^\\p{L}\\p{N}])(?:' + pattern + ')(?=$|[^\\p{L}\\p{N}])', 'u') : null;
   const addressMatches = new Map();
   const keywordMatches = new Set();
@@ -796,12 +796,11 @@ reviewRun.addEventListener('click', async () => {
   try {
     const cfg = await fetch('/api/config').then(r=>r.json());
     JUSO_KEY = cfg.jusoKey;
-    if (cfg.vc24) { const k = document.getElementById('navKeToanShip'); if (k) k.style.display = 'inline-flex'; }
-    if (cfg.ops) {
-      const home = document.getElementById('shippingHome');
-      if (home) { home.href = '/vc24global-main'; home.title = 'Trung tâm VC24'; }
-      const tracking = document.getElementById('navTrackingShip');
-      if (tracking) tracking.href = '/vc24global';
+    if (!cfg.vc24) { const k = document.getElementById('navKeToanShip'); if (k) k.style.display = 'none'; }
+    // Account chỉ-xem-shipping (không phải ops): ẩn lối vào hub + tra thông quan, logo trỏ về /shipping
+    if (!cfg.ops) {
+      const tq = document.getElementById('navTraTQShip'); if (tq) tq.style.display = 'none';
+      const hub = document.getElementById('navHubShip'); if (hub) { hub.setAttribute('href', '/shipping'); hub.removeAttribute('title'); }
     }
   } catch { /* ignore */ }
 })();

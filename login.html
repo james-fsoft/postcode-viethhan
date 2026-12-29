@@ -474,7 +474,9 @@ async function handleLogin(e) {
       }),
     });
     if (res.ok) {
-      window.location.href = '/';
+      let dest = '/';
+      try { const j = await res.json(); if (j && j.redirect) dest = j.redirect; } catch (_) {}
+      window.location.href = dest;
     } else {
       errEl.textContent = d.errWrong;
       errEl.style.display = 'block';

@@ -18,7 +18,7 @@ app.set('trust proxy', 1);
 // Gộp thêm MỌI biến bắt đầu bằng USERS_EXTRA (USERS_EXTRA, USERS_EXTRA2, …) —
 // để THÊM account mới bằng cách tạo BIẾN MỚI, không phải mở/sửa biến cũ.
 const USERS = {};
-const usersEnv = process.env.USERS || `${process.env.ADMIN_USER || 'admin'}:${process.env.ADMIN_PASS || 'admin123'}`;
+const usersEnv = process.env.USERS || (process.env.ADMIN_PASS ? `${process.env.ADMIN_USER || 'admin'}:${process.env.ADMIN_PASS}` : '');
 const extraUserSrc = Object.keys(process.env).filter(k => /^USERS_EXTRA/i.test(k)).sort().map(k => process.env[k] || '');
 [usersEnv, ...extraUserSrc].join(',').split(',').forEach(pair => {
   const idx = pair.indexOf(':');
@@ -28,27 +28,23 @@ const extraUserSrc = Object.keys(process.env).filter(k => /^USERS_EXTRA/i.test(k
 // Nhóm account được phép vào VC24 Global (kế toán & công nợ). Thêm/bớt qua env
 // VC24_USERS="vhpro,vc24a,vc24b,vc24c". 3 account ngang quyền — mọi thao tác đều ghi log kèm tên.
 const VC24_USERS = new Set(
-  (process.env.VC24_USERS || 'vhpro,vc24a,vc24b,vc24c').split(',').map(s => s.trim()).filter(Boolean)
+  (process.env.VC24_USERS ?? 'vhpro,vc24a,vc24b,vc24c').split(',').map(s => s.trim()).filter(Boolean)
 );
-// Khôi phục cấu hình khóa tài khoản đã được dùng trước bản triển khai 27/12.
 const DISABLED_USERS = new Set((process.env.DISABLED_USERS ?? 'user1').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
 function isDisabled(user) { return typeof user === 'string' && DISABLED_USERS.has(user.toLowerCase()); }
 function isVC24(user) { return !!user && !isDisabled(user) && VC24_USERS.has(user); }
-
-// Account "vận hành VC24" (hub + tra thông quan + xử lý vận đơn) NHƯNG KHÔNG có
-// quyền kế toán. Nhóm VC24 vẫn có tất cả. Thêm account qua env SHIPPING_USERS="user1,user2".
-const SHIPPING_USERS = new Set(
-  (process.env.SHIPPING_USERS || '').split(',').map(s => s.trim()).filter(Boolean)
-);
+// Operations accounts have the hub and shipping, but no finance access.
+const SHIPPING_USERS = new Set((process.env.SHIPPING_USERS ?? '').split(',').map(s => s.trim()).filter(Boolean));
 function isOps(user) { return isVC24(user) || (!!user && !isDisabled(user) && SHIPPING_USERS.has(user)); }
-// Khôi phục nhóm chỉ được dùng /shipping của bản Production ngày 09/12: VC11, VC12, VC24.
-// So tên nhóm không phân biệt hoa/thường, nhưng xác thực tài khoản vẫn theo username đã đăng ký.
+// Historical shipping-only access; match the role allowlist without changing registered username authentication.
 const SHIPPING_VIEW_USERS = new Set((process.env.SHIPPING_VIEW_USERS ?? 'VC11,VC12,VC24').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
-function isShipping(user) {
-  return !isDisabled(user) && (isOps(user) || (typeof user === 'string' && SHIPPING_VIEW_USERS.has(user.toLowerCase()) && Object.prototype.hasOwnProperty.call(USERS, user)));
+function isShippingViewer(user) {
+  return typeof user === 'string' && !isDisabled(user) && SHIPPING_VIEW_USERS.has(user.toLowerCase()) && Object.prototype.hasOwnProperty.call(USERS, user);
 }
+function canShipping(user) { return isOps(user) || isShippingViewer(user); }
 
-const JWT_SECRET = process.env.SESSION_SECRET || 'vh-logistics-change-this-secret';
+const JWT_SECRET = process.env.SESSION_SECRET || (process.env.NODE_ENV !== 'production' ? crypto.randomBytes(32).toString('hex') : null);
+if (!JWT_SECRET) throw new Error('SESSION_SECRET must be configured in production');
 const COOKIE = 'vh_token';
 // Để trống = chỉ dùng trên domain hiện tại. Đặt '.transflash.app' để dùng CHUNG đăng nhập
 // giữa các subdomain (vd app.transflash.app + ketoan.transflash.app) — đăng nhập 1 lần.
@@ -209,7 +205,8 @@ app.post('/api/login', async (req, res) => {
     const maxAge    = remember === 'true' ? 30 * 86400 * 1000 : 12 * 3600 * 1000;
     const token = jwt.sign({ username }, JWT_SECRET, { expiresIn });
     res.cookie(COOKIE, token, authCookieOpts({ maxAge }));
-    return res.json({ ok: true });
+    // Viewer chỉ-xem-shipping: vào thẳng /shipping (các trang khác đằng nào cũng bị chặn).
+    return res.json({ ok: true, redirect: isShippingViewer(username) ? '/shipping' : '/' });
   }
   return res.status(401).json({ ok: false, message: 'Invalid credentials' });
 });
@@ -375,7 +372,12 @@ const PLANS = {
   trial:      { maxLookups: 15, maxPerLookup: 30 },
   pro:        { maxLookups: 0,  maxPerLookup: 2000 },   // 0 = không giới hạn lượt
   enterprise: { maxLookups: 0,  maxPerLookup: 10000 },
+  // Gói tính theo ITEM (số địa chỉ): trừ dần theo số địa chỉ tra, có tổng ngân sách.
+  pro10k:     { maxItems: 10000, maxPerLookup: 2000 },  // Pro tạm: tổng 10.000 địa chỉ
 };
+
+// Gán gói mặc định ngay trong code (tạm thời) — env USER_PLANS vẫn ghi đè được.
+const DEFAULT_PLANS = { VC11: 'pro10k' };
 
 // USER_PLANS env: "admin:trial,company1:pro" — mặc định trial.
 // Gộp mọi biến bắt đầu bằng USER_PLANS (USER_PLANS, USER_PLANS2, …) để thêm gói
@@ -388,8 +390,8 @@ function getPlan(username) {
       if (i > 0) map[p.slice(0, i).trim()] = p.slice(i + 1).trim();
     });
   });
-  const name = map[username] || 'trial';
-  return { name, ...(PLANS[name] || PLANS.trial) };
+  const name = map[username] || DEFAULT_PLANS[username] || 'trial';
+  return { name, maxLookups: 0, maxPerLookup: 0, maxItems: 0, ...(PLANS[name] || PLANS.trial) };
 }
 
 // ── Bộ đếm lượt phía server (chống bypass) ───────────────────────────────────
@@ -455,7 +457,8 @@ function pwMatches(rec, pw) {
 // Xác thực: nếu có override trong Redis -> so băm; nếu không -> so env USERS.
 // BỎ khoảng trắng thừa đầu/cuối của mật khẩu (khi gõ/tự điền lỡ có dấu cách) -> vẫn nhận.
 async function verifyPassword(user, pw) {
-  if (!user || isDisabled(user) || pw == null) return false;
+  if (!user || pw == null) return false;
+  if (isDisabled(user)) return false;   // account đã xoá/khoá -> luôn từ chối
   const p = String(pw).trim();
   const ov = await loadPwOverrides();
   if (ov[user]) return pwMatches(ov[user], p);
@@ -504,12 +507,22 @@ async function incUsage(user) {
   memUsage.set(user, n);
   return n;
 }
+// Bộ đếm theo ITEM (số địa chỉ) cho gói tính theo item — key riêng, bắt đầu từ 0.
+const memItems = new Map();
+async function getItemUsage(user) {
+  if (useRedis) return parseInt(await redisCmd('get', `items:${user}`) || '0', 10);
+  return memItems.get(user) || 0;
+}
+async function incItemsBy(user, n) {
+  const add = Math.max(0, parseInt(n, 10) || 0);
+  if (useRedis) return parseInt(await redisCmd('incrby', `items:${user}`, String(add)), 10);
+  const v = (memItems.get(user) || 0) + add;
+  memItems.set(user, v);
+  return v;
+}
 
 function userFromReq(req) {
-  try {
-    const user = jwt.verify(req.cookies?.[COOKIE], JWT_SECRET).username;
-    return user && !isDisabled(user) ? user : null;
-  } catch { return null; }
+  try { const user = jwt.verify(req.cookies?.[COOKIE], JWT_SECRET).username; return user && !isDisabled(user) ? user : null; } catch { return null; }
 }
 
 // Trang "trung tâm" riêng theo account. Thêm user mới -> thêm 1 dòng tương ứng.
@@ -536,20 +549,21 @@ app.get('/api/config', async (req, res) => {
 
   const plan = getPlan(username);
   let used = 0;
-  try { used = await getUsage(username); } catch { /* ok */ }
+  try { used = plan.maxItems > 0 ? await getItemUsage(username) : await getUsage(username); } catch { /* ok */ }
   res.json({
     jusoKey, unipassKey, username,
     plan: plan.name,
     maxLookups: plan.maxLookups,
     maxPerLookup: plan.maxPerLookup,
+    maxItems: plan.maxItems || 0,
     maxUpload: plan.maxPerLookup,
     canUpload: true, isGuest: false, used,
     redis: useRedis,
     contact,
-    hub: USER_HUBS[username] || (isOps(username) ? { url: '/vc24global-main', label: '🏢 VC24 Global' } : isShipping(username) ? { url: '/shipping', label: '🚚 Shipping' } : null),
+    hub: USER_HUBS[username] || (isOps(username) ? { url: '/vc24global-main', label: '🏢 VC24 Global' } : canShipping(username) ? { url: '/shipping', label: '🚚 Shipping' } : null),
     vc24: isVC24(username),
     ops: isOps(username),
-    shipping: isShipping(username),
+    shipping: canShipping(username),
   });
 });
 
@@ -577,6 +591,19 @@ app.post('/api/use', requireAuth, async (req, res) => {
 
   if (plan.maxPerLookup > 0 && count > plan.maxPerLookup)
     return res.json({ ok: false, reason: 'tooMany', max: plan.maxPerLookup });
+
+  // Gói tính theo ITEM: trừ ngân sách theo số địa chỉ của lần tra này.
+  if (plan.maxItems > 0) {
+    try {
+      const usedItems = await getItemUsage(username);
+      if (usedItems + count > plan.maxItems)
+        return res.json({ ok: false, reason: 'limitItems', unit: 'items', used: usedItems, max: plan.maxItems, left: Math.max(0, plan.maxItems - usedItems) });
+      const newUsed = await incItemsBy(username, count);
+      return res.json({ ok: true, unit: 'items', used: newUsed, left: Math.max(0, plan.maxItems - newUsed), max: plan.maxItems });
+    } catch (e) {
+      return res.status(500).json({ ok: false, error: e.message });
+    }
+  }
 
   if (plan.maxLookups === 0)
     return res.json({ ok: true, unlimited: true });
@@ -676,6 +703,58 @@ app.get('/vc24global', requireAuth, (req, res) => {
 app.get('/vc24/ke-toan', requireAuth, (req, res) => {
   if (!isVC24(userFromReq(req))) return res.redirect('/');
   sendTpl(res, 'ketoan.html');
+});
+// CargoLedger — đối soát vận đơn (MAWB/HAWB) + công nợ khách gửi (demo, lưu trên trình duyệt)
+// Internal finance module: require VC24 authorization on page and data APIs.
+app.get('/vc24/cargoledger', requireAuth, (req, res) => {
+  if (!isVC24(userFromReq(req))) return res.redirect('/');
+  sendTpl(res, 'cargoledger.html');
+});
+// Dữ liệu demo cho CargoLedger (demo, chỉ số MAWB/HAWB + phí, không có tên/địa chỉ khách)
+// Original 12/12 operational demo is kept in private Redis, NOT in the public repository.
+// This key is immutable deployment seed data and separate from the live db/saved keys.
+const CARGO_ARCHIVE_DEMO_KEY = 'vc24:cargo:demo:release-20261212';
+app.get('/vc24/cargoledger/data.json', requireAuth, requireVC24, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (useRedis) {
+    const data = gzUnpack(await redisGet(CARGO_ARCHIVE_DEMO_KEY), null);
+    if (!data || !Array.isArray(data.flights) || !Array.isArray(data.packages)) {
+      return res.status(503).json({ ok: false, message: 'Protected CargoLedger demo data is unavailable' });
+    }
+    return res.json(data);
+  }
+  // Only local development without Redis gets the synthetic fixture, never real shipment records.
+  return res.type('application/json').sendFile(path.join(__dirname, 'views', 'cargoledger-data.json'));
+});
+
+// ── CargoLedger: lưu trạng thái DÙNG CHUNG trên Redis — namespace riêng vc24:cargo:*
+//    (tách hoàn toàn khỏi dữ liệu Kế toán vc24:ketoan:*). db = dữ liệu nhập từ Excel
+//    {flights,packages,source}; saved = {weights,payments,mapping,rules,ruleOverrides,ruleHistory}.
+//    Require authentication and the VC24 accounting role; never expose or mutate cargo data anonymously.
+const CK = { db: 'vc24:cargo:db', saved: 'vc24:cargo:saved' };
+app.get('/api/cargoledger/state', requireAuth, requireVC24, async (req, res) => {
+  if (!useRedis) return res.json({ ok: true, redis: false, db: null, saved: null });
+  const [dbRaw, savedRaw] = await Promise.all([redisGet(CK.db), redisGet(CK.saved)]);
+  res.json({ ok: true, redis: true, db: gzUnpack(dbRaw, null), saved: gzUnpack(savedRaw, null) });
+});
+app.post('/api/cargoledger/saved', requireAuth, requireVC24, async (req, res) => {
+  if (!useRedis) return res.json({ ok: false, redis: false });
+  const saved = req.body && typeof req.body.saved === 'object' ? req.body.saved : null;
+  if (!saved) return res.json({ ok: false, message: 'no saved' });
+  const ok = await redisSet(CK.saved, gzPack(saved));
+  res.json({ ok });
+});
+app.post('/api/cargoledger/db', requireAuth, requireVC24, async (req, res) => {
+  if (!useRedis) return res.json({ ok: false, redis: false });
+  const d = req.body && req.body.db;
+  if (!d || !Array.isArray(d.flights) || !Array.isArray(d.packages)) return res.json({ ok: false, message: 'bad db' });
+  const ok = await redisSet(CK.db, gzPack({ flights: d.flights, packages: d.packages, source: d.source || null }));
+  res.json({ ok });
+});
+app.post('/api/cargoledger/db/reset', requireAuth, requireVC24, async (req, res) => {
+  if (!useRedis) return res.json({ ok: false, redis: false });
+  const ok = await redisSet(CK.db, gzPack(null));
+  res.json({ ok });
 });
 
 // ── API lưu trữ dữ liệu kế toán VC24 (Redis) — chỉ account 'vhpro' ───────────
@@ -818,7 +897,12 @@ app.post('/api/vc24/payment', requireAuth, requireVC24, async (req, res) => {
   const paidV = o.rows.filter(r => r.cust === cust && isPaidPay(r.pay)).reduce((s, r) => s + vndAmt(r), 0);
   const partW = o.rows.filter(r => r.cust === cust && !isPaidPay(r.pay)).reduce((s, r) => s + (Number(r.paidPartial) || 0), 0);
   const partV = o.rows.filter(r => r.cust === cust && !isPaidPay(r.pay)).reduce((s, r) => s + (Number(r.paidPartialVnd) || 0), 0);
-  led.credit = Math.max(0, recvW - paidW - partW); led.creditVnd = Math.max(0, recvV - paidV - partV);
+  // Dư (trả thừa) phải TRỪ nợ cũ (surcharge) và CỘNG đền bù — khớp custBalWon ở client. Tránh báo "dư" sai khi khách mới trả nợ cũ.
+  const chargesAllW = o.rows.filter(r => r.cust === cust).reduce((s, r) => s + wonAmt(r), 0);
+  const chargesAllV = o.rows.filter(r => r.cust === cust).reduce((s, r) => s + vndAmt(r), 0);
+  const surW = Number(led.surcharge) || 0, surV = Number(led.surchargeVnd) || 0;
+  const compW = Number(led.comp) || 0, compV = Number(led.compVnd) || 0;
+  led.credit = Math.max(0, recvW - (chargesAllW + surW - compW)); led.creditVnd = Math.max(0, recvV - (chargesAllV + surV - compV));
   credit = led.credit; creditVnd = led.creditVnd;   // trả về cho client hiển thị "dư"
   if (srcVndN > 0 && rateN > 0) { histEntry.srcVnd = srcVndN; histEntry.rate = rateN; }   // ghi lại: Won này quy từ VND @ tỷ giá
   led.history.push(histEntry);
@@ -1190,9 +1274,9 @@ app.get('/demo', (req, res) => {
   sendTpl(res, 'demo.html');
 });
 
-// ── Trang xử lý file vận đơn — VC24, SHIPPING_USERS và SHIPPING_VIEW_USERS ───
+// ── Trang xử lý file vận đơn — chỉ gói Pro / Enterprise ──────────────────────
 app.get('/shipping', requireAuth, (req, res) => {
-  if (!isShipping(userFromReq(req))) return res.redirect('/');
+  if (!canShipping(userFromReq(req))) return res.redirect('/');   // VC24 + SHIPPING_USERS + SHIPPING_VIEW_USERS
   sendPage(res, 'views', 'shipping.html');
 });
 
